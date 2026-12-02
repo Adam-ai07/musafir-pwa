@@ -158,6 +158,22 @@ const FONT_SIZES: { key: FontSizeType; label: string; className: string }[] = [
   { key: "lg", label: "Крупный", className: "text-[2.2rem] leading-[2.35]" },
 ];
 
+type TranslatorMode = "kuliev" | "abuadel" | "osmanov" | "all" | "arabic";
+
+interface ExtraTranslations {
+  abuadel: string[];
+  osmanov: string[];
+}
+
+const TRANSLATOR_STORAGE_KEY = "noor:quran-translator";
+const TRANSLATOR_OPTIONS: { id: TranslatorMode; label: string }[] = [
+  { id: "kuliev", label: "Кулиев" },
+  { id: "abuadel", label: "Абу Адель" },
+  { id: "osmanov", label: "Османов" },
+  { id: "all", label: "Все" },
+  { id: "arabic", label: "Только арабский" },
+];
+
 export default function SurahReaderPage() {
   const params = useParams<{ id: string }>();
   const surahId = Number(params?.id);
@@ -169,6 +185,112 @@ export default function SurahReaderPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [errorDetails, setErrorDetails] = useState<string | null>(null);
+
+  // Состояние выбора переводчика Корана
+  const [translator, setTranslator] = useState<TranslatorMode>("kuliev");
+  const [extraTranslations, setExtraTranslations] = useState<ExtraTranslations | null>(null);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(TRANSLATOR_STORAGE_KEY) as TranslatorMode | null;
+      if (saved && TRANSLATOR_OPTIONS.some((opt) => opt.id === saved)) {
+        setTranslator(saved);
+      } else if (!settings.showTranslation) {
+        setTranslator("arabic");
+      }
+    } catch {
+      /* ignore localStorage error */
+    }
+  }, [settings.showTranslation]);
+
+  const handleTranslatorChange = useCallback((nextMode: TranslatorMode) => {
+    setTranslator(nextMode);
+    try {
+      localStorage.setItem(TRANSLATOR_STORAGE_KEY, nextMode);
+    } catch {
+      /* ignore localStorage error */
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!surahId || surahId < 1 || surahId > 114) return;
+    let cancelled = false;
+    const cacheKey = `noor:surah-translations:${surahId}`;
+
+    try {
+      const cached = localStorage.getItem(cacheKey);
+      if (cached) {
+        const parsed = JSON.parse(cached) as ExtraTranslations;
+        if (Array.isArray(parsed?.abuadel) && Array.isArray(parsed?.osmanov)) {
+          setExtraTranslations(parsed);
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+
+    const loadExtra = async () => {
+      try {
+        const localUrl = `${BASE_PATH}/data/translations/${surahId}.json`;
+        const res = await fetch(localUrl);
+        if (res.ok) {
+          const json = (await res.json()) as ExtraTranslations;
+          if (!cancelled && Array.isArray(json?.abuadel) && Array.isArray(json?.osmanov)) {
+            setExtraTranslations(json);
+            try {
+              localStorage.setItem(cacheKey, JSON.stringify(json));
+            } catch {
+              /* ignore */
+            }
+            return;
+          }
+        }
+      } catch {
+        /* fallback to external API */
+      }
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3000);
+      try {
+        const apiRes = await fetch(
+          `https://api.alquran.cloud/v1/surah/${surahId}/editions/ru.abuadel,ru.osmanov`,
+          { signal: controller.signal }
+        );
+        if (!apiRes.ok) return;
+        const apiJson = await apiRes.json();
+        const editions = apiJson?.data as Array<{
+          edition?: { identifier?: string };
+          ayahs: Array<{ text: string }>;
+        }>;
+        if (!Array.isArray(editions) || editions.length < 2) return;
+        const abuadelEd =
+          editions.find((e) => e.edition?.identifier === "ru.abuadel") ?? editions[0];
+        const osmanovEd =
+          editions.find((e) => e.edition?.identifier === "ru.osmanov") ?? editions[1];
+        const payload: ExtraTranslations = {
+          abuadel: abuadelEd.ayahs.map((a) => a.text),
+          osmanov: osmanovEd.ayahs.map((a) => a.text),
+        };
+        if (!cancelled) {
+          setExtraTranslations(payload);
+          try {
+            localStorage.setItem(cacheKey, JSON.stringify(payload));
+          } catch {
+            /* ignore */
+          }
+        }
+      } catch {
+        /* ignore offline error */
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    void loadExtra();
+    return () => {
+      cancelled = true;
+    };
+  }, [surahId]);
 
   // Состояние аудиоплеера
   const [activeAyah, setActiveAyah] = useState<number | null>(null);
@@ -920,6 +1042,35 @@ export default function SurahReaderPage() {
             </span>
           </button>
         </div>
+
+        {/* Переключатель русских переводов Корана */}
+        <div
+          role="group"
+          aria-label="Выбор перевода"
+          className={`mt-2 flex items-center gap-1 overflow-x-auto rounded-xl p-0.5 ${
+            isDark ? "bg-slate-900" : "bg-stone-200"
+          }`}
+        >
+          {TRANSLATOR_OPTIONS.map((opt) => {
+            const active = translator === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => handleTranslatorChange(opt.id)}
+                className={`flex-1 shrink-0 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-medium transition ${
+                  active
+                    ? "bg-emerald-500 text-slate-950 shadow"
+                    : isDark
+                      ? "text-slate-400 hover:text-slate-200"
+                      : "text-stone-600 hover:text-stone-900"
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Скелетон загрузки */}
@@ -1055,16 +1206,68 @@ export default function SurahReaderPage() {
                       {ayah.arabic}
                     </p>
 
-                    {/* Русский перевод Эльмира Кулиева */}
-                    {settings.showTranslation && ayah.translation && (
-                      <ScrollRevealTranslation>
-                        <p className={`mt-4 border-t pt-3.5 text-[15px] leading-relaxed ${
-                          isDark ? "border-white/5 text-slate-300" : "border-stone-200 text-stone-700"
-                        }`}>
-                          {ayah.translation}
-                        </p>
-                      </ScrollRevealTranslation>
-                    )}
+                    {/* Русский перевод */}
+                    {translator !== "arabic" && (() => {
+                      const idx = ayah.numberInSurah - 1;
+                      const kulievText = ayah.translation;
+                      const abuadelText = extraTranslations?.abuadel?.[idx] ?? "";
+                      const osmanovText = extraTranslations?.osmanov?.[idx] ?? "";
+
+                      if (translator === "all") {
+                        const items = [
+                          { author: "Эльмир Кулиев", text: kulievText },
+                          { author: "Абу Адель", text: abuadelText },
+                          { author: "М.-Н. Османов", text: osmanovText },
+                        ].filter((item) => Boolean(item.text));
+                        if (!items.length) return null;
+                        return (
+                          <ScrollRevealTranslation>
+                            <div
+                              className={`mt-4 space-y-3 border-t pt-3.5 ${
+                                isDark ? "border-white/5" : "border-stone-200"
+                              }`}
+                            >
+                              {items.map((item) => (
+                                <div key={item.author}>
+                                  <span className="mb-0.5 block text-[11px] font-semibold uppercase tracking-wider text-emerald-500">
+                                    {item.author}
+                                  </span>
+                                  <p
+                                    className={`text-[15px] leading-relaxed ${
+                                      isDark ? "text-slate-300" : "text-stone-700"
+                                    }`}
+                                  >
+                                    {item.text}
+                                  </p>
+                                </div>
+                              ))}
+                            </div>
+                          </ScrollRevealTranslation>
+                        );
+                      }
+
+                      const selectedText =
+                        translator === "abuadel"
+                          ? abuadelText || kulievText
+                          : translator === "osmanov"
+                            ? osmanovText || kulievText
+                            : kulievText;
+
+                      if (!selectedText) return null;
+                      return (
+                        <ScrollRevealTranslation>
+                          <p
+                            className={`mt-4 border-t pt-3.5 text-[15px] leading-relaxed ${
+                              isDark
+                                ? "border-white/5 text-slate-300"
+                                : "border-stone-200 text-stone-700"
+                            }`}
+                          >
+                            {selectedText}
+                          </p>
+                        </ScrollRevealTranslation>
+                      );
+                    })()}
                   </article>
                 </li>
               );
