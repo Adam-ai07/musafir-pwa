@@ -12,6 +12,8 @@ import {
   Pause,
   Play,
   RefreshCw,
+  Repeat,
+  Repeat1,
   Volume2,
 } from "lucide-react";
 import {
@@ -62,11 +64,41 @@ interface LocalSurahJson {
   }>;
 }
 
+type ReciterId = "alafasy" | "sowaid";
+type RepeatMode = "off" | "ayah" | "surah";
+
+const RECITERS: { id: ReciterId; label: string; baseUrl: string }[] = [
+  {
+    id: "alafasy",
+    label: "Мишари аль-Афаси",
+    baseUrl: "https://everyayah.com/data/Alafasy_128kbps/",
+  },
+  {
+    id: "sowaid",
+    label: "Айман Сувейд",
+    baseUrl: "https://everyayah.com/data/Ayman_Sowaid_64kbps/",
+  },
+];
+
+const PLAYBACK_RATES = [1, 1.25, 1.5, 2, 3] as const;
+
 /** Формирование ссылки на EveryAyah CDN строго по формату 3-digit surah + 3-digit ayah */
-function getAyahAudioUrl(surahNumber: number, ayahNumberInSurah: number): string {
+function getAyahAudioUrl(
+  surahNumber: number,
+  ayahNumberInSurah: number,
+  reciterId: ReciterId = "alafasy"
+): string {
+  const reciter = RECITERS.find((r) => r.id === reciterId) ?? RECITERS[0];
   const surahPad = String(surahNumber).padStart(3, "0");
   const ayahPad = String(ayahNumberInSurah).padStart(3, "0");
-  return `https://everyayah.com/data/Alafasy_128kbps/${surahPad}${ayahPad}.mp3`;
+  return `${reciter.baseUrl}${surahPad}${ayahPad}.mp3`;
+}
+
+function formatAudioTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  return `${mins}:${String(secs).padStart(2, "0")}`;
 }
 
 function buildSurahDetailsFromLocal(raw: LocalSurahJson): SurahDetails {
@@ -144,6 +176,11 @@ export default function SurahReaderPage() {
   const [audioLoading, setAudioLoading] = useState(false);
   const [playAll, setPlayAll] = useState(false);
   const [audioToast, setAudioToast] = useState<string | null>(null);
+  const [selectedReciter, setSelectedReciter] = useState<ReciterId>("alafasy");
+  const [playbackRate, setPlaybackRate] = useState<number>(1);
+  const [repeatMode, setRepeatMode] = useState<RepeatMode>("off");
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const playAllRef = useRef(playAll);
@@ -154,6 +191,12 @@ export default function SurahReaderPage() {
   activeAyahRef.current = activeAyah;
   const isPlayingRef = useRef(isPlaying);
   isPlayingRef.current = isPlaying;
+  const reciterRef = useRef<ReciterId>(selectedReciter);
+  reciterRef.current = selectedReciter;
+  const playbackRateRef = useRef<number>(playbackRate);
+  playbackRateRef.current = playbackRate;
+  const repeatModeRef = useRef<RepeatMode>(repeatMode);
+  repeatModeRef.current = repeatMode;
   const toastTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   const showAudioToast = useCallback((msg = "Не удалось воспроизвести аудио") => {
@@ -192,6 +235,8 @@ export default function SurahReaderPage() {
     setAudioLoading(false);
     setPlayAll(false);
     playAllRef.current = false;
+    setCurrentTime(0);
+    setDuration(0);
   }, []);
 
   useEffect(() => {
@@ -213,6 +258,9 @@ export default function SurahReaderPage() {
 
   // Обработчики событий аудио
   const handleAudioPlaying = useCallback(() => {
+    if (audioRef.current) {
+      audioRef.current.playbackRate = playbackRateRef.current;
+    }
     setIsPlaying(true);
     setAudioLoading(false);
   }, []);
@@ -228,14 +276,34 @@ export default function SurahReaderPage() {
     showAudioToast("Не удалось воспроизвести аудио");
   }, [showAudioToast]);
 
+  const handleTimeUpdate = useCallback(() => {
+    if (audioRef.current) {
+      setCurrentTime(audioRef.current.currentTime || 0);
+    }
+  }, []);
+
+  const handleLoadedMetadata = useCallback(() => {
+    if (audioRef.current) {
+      audioRef.current.playbackRate = playbackRateRef.current;
+      const dur = audioRef.current.duration;
+      setDuration(Number.isFinite(dur) ? dur : 0);
+    }
+  }, []);
+
   // Воспроизведение конкретного аята по его номеру в суре (1..N)
   const playAyah = useCallback(
-    async (numberInSurah: number, continuous?: boolean) => {
+    async (numberInSurah: number, continuous?: boolean, overrideReciter?: ReciterId) => {
       const currentSurah = surahRef.current;
       if (!currentSurah) return;
 
       const target = currentSurah.ayahs.find((a) => a.numberInSurah === numberInSurah);
-      if (!target?.audio) return;
+      if (!target) return;
+
+      const audioUrl = getAyahAudioUrl(
+        currentSurah.number,
+        numberInSurah,
+        overrideReciter ?? reciterRef.current
+      );
 
       if (settings.vibration && typeof navigator !== "undefined" && navigator.vibrate) {
         navigator.vibrate(20);
@@ -262,27 +330,52 @@ export default function SurahReaderPage() {
       audio.onplaying = handleAudioPlaying;
       audio.onpause = handleAudioPause;
       audio.onerror = handleAudioError;
+      audio.ontimeupdate = handleTimeUpdate;
+      audio.onloadedmetadata = handleLoadedMetadata;
+      audio.ondurationchange = handleLoadedMetadata;
       audio.onended = () => {
         const s = surahRef.current;
         const curr = activeAyahRef.current;
-        if (playAllRef.current && s && curr && curr < s.numberOfAyahs) {
-          void playAyah(curr + 1, true);
-        } else {
-          setIsPlaying(false);
-          setAudioLoading(false);
-          setPlayAll(false);
-          playAllRef.current = false;
+        const mode = repeatModeRef.current;
+
+        if (mode === "ayah" && curr) {
+          if (audioRef.current) {
+            audioRef.current.currentTime = 0;
+            audioRef.current.playbackRate = playbackRateRef.current;
+            void audioRef.current.play().catch(() => {
+              setIsPlaying(false);
+              setAudioLoading(false);
+            });
+          }
+          return;
         }
+
+        if ((playAllRef.current || mode === "surah") && s && curr) {
+          if (curr < s.numberOfAyahs) {
+            void playAyah(curr + 1, playAllRef.current);
+            return;
+          }
+          if (mode === "surah") {
+            void playAyah(1, true);
+            return;
+          }
+        }
+
+        setIsPlaying(false);
+        setAudioLoading(false);
+        setPlayAll(false);
+        playAllRef.current = false;
       };
 
-      // Если этот же аят уже выбран — переключаем паузу/воспроизведение
-      if (activeAyahRef.current === numberInSurah && audio.src === target.audio) {
+      // Если этот же аят и чтец уже выбраны — переключаем паузу/воспроизведение
+      if (activeAyahRef.current === numberInSurah && audio.src === audioUrl) {
         if (isPlayingRef.current) {
           audio.pause();
           setIsPlaying(false);
           setAudioLoading(false);
         } else {
           setAudioLoading(true);
+          audio.playbackRate = playbackRateRef.current;
           try {
             await audio.play();
           } catch (err: unknown) {
@@ -304,6 +397,8 @@ export default function SurahReaderPage() {
       } catch {
         /* ignore */
       }
+      setCurrentTime(0);
+      setDuration(0);
 
       setActiveAyah(numberInSurah);
       activeAyahRef.current = numberInSurah;
@@ -318,11 +413,12 @@ export default function SurahReaderPage() {
         el.scrollIntoView({ behavior: "smooth", block: "center" });
       }
 
-      audio.src = target.audio;
+      audio.src = audioUrl;
       audio.load();
+      audio.playbackRate = playbackRateRef.current;
 
       // Автоматически сохраняем аудиофайл в Cache API для оффлайн-прослушивания
-      void cacheAudioInBackground(target.audio);
+      void cacheAudioInBackground(audioUrl);
 
       try {
         await audio.play();
@@ -335,8 +431,79 @@ export default function SurahReaderPage() {
         }
       }
     },
-    [handleAudioError, handleAudioPause, handleAudioPlaying, saveLastRead, settings.vibration, showAudioToast]
+    [
+      handleAudioError,
+      handleAudioPause,
+      handleAudioPlaying,
+      handleLoadedMetadata,
+      handleTimeUpdate,
+      saveLastRead,
+      settings.vibration,
+      showAudioToast,
+    ]
   );
+
+  // Переключение чтеца (Аль-Афаси / Айман Сувейд)
+  const handleReciterChange = useCallback(
+    (nextReciter: ReciterId) => {
+      if (nextReciter === reciterRef.current) return;
+      setSelectedReciter(nextReciter);
+      reciterRef.current = nextReciter;
+
+      const currAyah = activeAyahRef.current;
+      const wasPlaying = isPlayingRef.current;
+      if (currAyah && audioRef.current) {
+        audioRef.current.pause();
+        try {
+          audioRef.current.currentTime = 0;
+        } catch {
+          /* ignore */
+        }
+        setCurrentTime(0);
+        setDuration(0);
+        if (wasPlaying) {
+          void playAyah(currAyah, playAllRef.current, nextReciter);
+        } else if (surahRef.current) {
+          audioRef.current.src = getAyahAudioUrl(surahRef.current.number, currAyah, nextReciter);
+          audioRef.current.load();
+          setIsPlaying(false);
+          setAudioLoading(false);
+        }
+      }
+    },
+    [playAyah]
+  );
+
+  // Переключение скорости воспроизведения (1x -> 1.25x -> 1.5x -> 2x -> 3x)
+  const cyclePlaybackRate = useCallback(() => {
+    const idx = PLAYBACK_RATES.indexOf(playbackRateRef.current as (typeof PLAYBACK_RATES)[number]);
+    const nextRate = PLAYBACK_RATES[(idx + 1) % PLAYBACK_RATES.length];
+    setPlaybackRate(nextRate);
+    playbackRateRef.current = nextRate;
+    if (audioRef.current) {
+      audioRef.current.playbackRate = nextRate;
+    }
+  }, []);
+
+  // Переключение режима повтора (выкл -> повтор аята -> повтор суры)
+  const cycleRepeatMode = useCallback(() => {
+    const order: RepeatMode[] = ["off", "ayah", "surah"];
+    const nextMode = order[(order.indexOf(repeatModeRef.current) + 1) % order.length];
+    setRepeatMode(nextMode);
+    repeatModeRef.current = nextMode;
+  }, []);
+
+  // Перемотка ползунком прогресса
+  const handleSeek = useCallback((nextTime: number) => {
+    setCurrentTime(nextTime);
+    if (audioRef.current) {
+      try {
+        audioRef.current.currentTime = nextTime;
+      } catch {
+        /* ignore */
+      }
+    }
+  }, []);
 
   // Кнопка «Слушать всю суру подряд»
   const togglePlayAll = useCallback(() => {
@@ -578,7 +745,11 @@ export default function SurahReaderPage() {
   const ruMeaning = surah ? getSurahRuMeaning(surah.number, surah.englishNameTranslation) : "";
 
   return (
-    <main className={`space-y-4 px-4 pt-4 ${isDark ? "text-slate-100" : "text-stone-900"}`}>
+    <main
+      className={`space-y-4 px-4 pt-4 ${activeAyah !== null ? "pb-36" : ""} ${
+        isDark ? "text-slate-100" : "text-stone-900"
+      }`}
+    >
       {/* Единый глобальный управляемый HTMLAudioElement для стабильной работы звука в iOS Safari и PWA */}
       <audio
         id="surah-global-audio"
@@ -589,13 +760,18 @@ export default function SurahReaderPage() {
         onPlaying={handleAudioPlaying}
         onPause={handleAudioPause}
         onError={handleAudioError}
+        onTimeUpdate={handleTimeUpdate}
+        onLoadedMetadata={handleLoadedMetadata}
+        onDurationChange={handleLoadedMetadata}
       />
 
       {/* Краткое аккуратное уведомление об ошибке воспроизведения */}
       {audioToast && (
         <div
           role="alert"
-          className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-2xl border border-red-500/40 bg-slate-900/95 px-4 py-2.5 text-xs font-medium text-red-300 shadow-xl backdrop-blur-md"
+          className={`fixed left-1/2 z-50 -translate-x-1/2 rounded-2xl border border-red-500/40 bg-slate-900/95 px-4 py-2.5 text-xs font-medium text-red-300 shadow-xl backdrop-blur-md ${
+            activeAyah !== null ? "bottom-44" : "bottom-20"
+          }`}
         >
           {audioToast}
         </div>
@@ -653,7 +829,9 @@ export default function SurahReaderPage() {
           className={`mt-2.5 flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition active:scale-[0.99] disabled:opacity-40 ${
             playAll && (isPlaying || audioLoading)
               ? "bg-emerald-500 text-slate-950 shadow-lg shadow-emerald-500/20"
-              : "border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+              : isDark
+                ? "border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+                : "border border-emerald-500/40 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
           }`}
         >
           {playAll && audioLoading ? (
@@ -673,6 +851,75 @@ export default function SurahReaderPage() {
             </>
           )}
         </button>
+
+        {/* Панель настроек плеера: выбор чтеца, скорость и повтор */}
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+          {/* Переключатель чтеца */}
+          <div
+            role="group"
+            aria-label="Выбор чтеца"
+            className={`inline-flex flex-1 rounded-xl p-0.5 ${isDark ? "bg-slate-900" : "bg-stone-200"}`}
+          >
+            {RECITERS.map((r) => {
+              const active = selectedReciter === r.id;
+              return (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => handleReciterChange(r.id)}
+                  className={`flex-1 truncate rounded-lg px-2 py-1 text-[11px] font-medium transition ${
+                    active
+                      ? "bg-emerald-500 text-slate-950 shadow"
+                      : isDark
+                        ? "text-slate-400 hover:text-slate-200"
+                        : "text-stone-600 hover:text-stone-900"
+                  }`}
+                >
+                  {r.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Кнопка скорости воспроизведения */}
+          <button
+            type="button"
+            onClick={cyclePlaybackRate}
+            aria-label={`Скорость воспроизведения: ${playbackRate}x`}
+            className={`inline-flex items-center justify-center rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold tabular-nums transition active:scale-95 ${
+              playbackRate !== 1
+                ? "border-emerald-500 bg-emerald-500/20 text-emerald-400"
+                : isDark
+                  ? "border-white/10 bg-slate-900 text-slate-300 hover:border-emerald-500/40"
+                  : "border-stone-300 bg-stone-100 text-stone-700 hover:border-emerald-500/40"
+            }`}
+          >
+            {playbackRate}x
+          </button>
+
+          {/* Кнопка режима повтора */}
+          <button
+            type="button"
+            onClick={cycleRepeatMode}
+            aria-label="Режим повтора"
+            className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition active:scale-95 ${
+              repeatMode !== "off"
+                ? "border-emerald-500 bg-emerald-500/20 text-emerald-400"
+                : isDark
+                  ? "border-white/10 bg-slate-900 text-slate-300 hover:border-emerald-500/40"
+                  : "border-stone-300 bg-stone-100 text-stone-700 hover:border-emerald-500/40"
+            }`}
+          >
+            {repeatMode === "ayah" ? (
+              <Repeat1 className="h-3.5 w-3.5" />
+            ) : (
+              <Repeat className="h-3.5 w-3.5" />
+            )}
+            <span>
+              {repeatMode === "ayah" ? "Аят" : repeatMode === "surah" ? "Сура" : "Повтор"}
+            </span>
+          </button>
+        </div>
       </div>
 
       {/* Скелетон загрузки */}
@@ -857,6 +1104,104 @@ export default function SurahReaderPage() {
             )}
           </div>
         </>
+      )}
+
+      {/* Нижняя компактная панель плеера со шкалой прогресса и управлением */}
+      {surah && activeAyah !== null && (
+        <div
+          className={`fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] left-1/2 z-40 w-[calc(100%-1.5rem)] max-w-lg -translate-x-1/2 rounded-2xl border px-3.5 py-2.5 shadow-2xl backdrop-blur-xl transition-all ${
+            isDark
+              ? "border-emerald-500/30 bg-slate-950/95 text-slate-100"
+              : "border-stone-200 bg-white/95 text-stone-900 shadow-stone-900/10"
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => playAyah(activeAyah)}
+                aria-label={isPlaying ? "Пауза" : "Слушать"}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/25 transition active:scale-95"
+              >
+                {audioLoading ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : isPlaying ? (
+                  <Pause className="h-4 w-4 fill-current" />
+                ) : (
+                  <Play className="h-4 w-4 fill-current" />
+                )}
+              </button>
+
+              <div className="min-w-0">
+                <p className="truncate text-xs font-semibold">
+                  Аят {activeAyah} из {surah.numberOfAyahs}
+                </p>
+                <p className={`truncate text-[10px] ${isDark ? "text-slate-400" : "text-stone-500"}`}>
+                  {RECITERS.find((r) => r.id === selectedReciter)?.label}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={cyclePlaybackRate}
+                className={`rounded-lg border px-2 py-1 text-[11px] font-semibold tabular-nums transition active:scale-95 ${
+                  playbackRate !== 1
+                    ? "border-emerald-500 bg-emerald-500/20 text-emerald-400"
+                    : isDark
+                      ? "border-white/10 bg-slate-900 text-slate-300"
+                      : "border-stone-200 bg-stone-100 text-stone-700"
+                }`}
+              >
+                {playbackRate}x
+              </button>
+
+              <button
+                type="button"
+                onClick={cycleRepeatMode}
+                aria-label="Режим повтора"
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition active:scale-95 ${
+                  repeatMode !== "off"
+                    ? "border-emerald-500 bg-emerald-500/20 text-emerald-400"
+                    : isDark
+                      ? "border-white/10 bg-slate-900 text-slate-300"
+                      : "border-stone-200 bg-stone-100 text-stone-700"
+                }`}
+              >
+                {repeatMode === "ayah" ? (
+                  <Repeat1 className="h-3.5 w-3.5" />
+                ) : (
+                  <Repeat className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {repeatMode === "ayah" ? "Аят" : repeatMode === "surah" ? "Сура" : "Выкл"}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {/* Ползунок прогресса с перемоткой и временем */}
+          <div className="mt-2 flex items-center gap-2">
+            <span className={`w-9 text-[10px] tabular-nums ${isDark ? "text-slate-400" : "text-stone-500"}`}>
+              {formatAudioTime(currentTime)}
+            </span>
+            <input
+              type="range"
+              min={0}
+              max={duration > 0 ? duration : 100}
+              step={0.1}
+              value={duration > 0 ? Math.min(currentTime, duration) : 0}
+              onChange={(e) => handleSeek(Number(e.target.value))}
+              disabled={duration <= 0}
+              aria-label="Прогресс воспроизведения"
+              className="h-1.5 flex-1 cursor-pointer appearance-none rounded-full bg-emerald-500/25 accent-emerald-500 disabled:cursor-default disabled:opacity-50"
+            />
+            <span className={`w-9 text-right text-[10px] tabular-nums ${isDark ? "text-slate-400" : "text-stone-500"}`}>
+              {formatAudioTime(duration)}
+            </span>
+          </div>
+        </div>
       )}
     </main>
   );
