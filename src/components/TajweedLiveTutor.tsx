@@ -110,30 +110,55 @@ function isWaqfSignOnly(token: string): boolean {
   return stripped.length === 0;
 }
 
-/** Нормализация арабского слова для сравнения с потоковым распознаванием речи */
-function normalizeArabic(text: string, expandDaggerAlif = false): string {
-  let s = text.replace(/\uFEFF/g, "");
-  if (expandDaggerAlif) {
-    s = s.replace(/\u0670/g, "ا");
-  }
-  s = s
-    // Удаляем огласовки, знаки таджвида и коранические пометки
-    .replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u08F0-\u08F3]/g, "")
-    // Удаляем кашиду (tatweel)
+/** Порог сходства слов (по Левенштейну после нормализации), начиная с которого слово считается прочитанным верно */
+const SIMILARITY_THRESHOLD = 0.85;
+
+/**
+ * Нормализация арабского текста к единому стандарту (Усмани ↔ стандартная орфография распознавателя):
+ * удаляем огласовки, танвины, шадду, сукун, знаки остановки (ۖ ۗ ۘ ۙ ۚ ۛ ۜ) и татвиль;
+ * ٱ أ إ آ и маленький алиф ٰ → ا; ى → ي; ة → ه.
+ */
+function normalizeArabic(text: string, daggerAlifAsAlif = true): string {
+  return text
+    .replace(/\uFEFF/g, "")
+    // Маленький (кинжальный) алиф ٰ → обычный алиф (или удаляем во втором варианте сравнения)
+    .replace(/\u0670/g, daggerAlifAsAlif ? "\u0627" : "")
+    // Огласовки, танвины, шадда, сукун, мадда, коранические знаки остановки и пометки
+    .replace(/[\u0610-\u061A\u064B-\u065F\u06D6-\u06ED\u08D3-\u08FF]/g, "")
+    // Татвиль (кашида)
     .replace(/\u0640/g, "")
-    // Унифицируем алифы
-    .replace(/[أإآٱ]/g, "ا")
-    // Унифицируем алиф-максура и йа
-    .replace(/ى/g, "ي")
-    // Унифицируем та марбута и ха
-    .replace(/ة/g, "ه")
-    // Унифицируем хамзу на подставках
-    .replace(/ؤ/g, "و")
-    .replace(/ئ/g, "ي")
-    // Удаляем пунктуацию
+    // ٱ أ إ آ → ا
+    .replace(/[\u0671\u0623\u0625\u0622]/g, "\u0627")
+    // ى → ي
+    .replace(/\u0649/g, "\u064A")
+    // ة → ه
+    .replace(/\u0629/g, "\u0647")
+    // Всё, что не является арабской буквой или пробелом
     .replace(/[^\u0621-\u064A\s]/g, "")
+    .replace(/\s+/g, " ")
     .trim();
-  return s;
+}
+
+/**
+ * Варианты нормализованного слова для сравнения: с ٰ как ا и без него (عَلَىٰ / هَٰذَا),
+ * а также мягкий вариант без расхождений в хамзах (ء ؤ ئ) и двойного алифа (ءَا → ا).
+ */
+function arabicVariants(text: string): string[] {
+  const set = new Set<string>();
+  for (const base of [normalizeArabic(text, true), normalizeArabic(text, false)]) {
+    const compact = base.replace(/\s+/g, "");
+    if (!compact) continue;
+    set.add(compact);
+    set.add(
+      compact
+        .replace(/\u0621/g, "")
+        .replace(/\u0624/g, "\u0648")
+        .replace(/\u0626/g, "\u064A")
+        .replace(/\u0627{2,}/g, "\u0627")
+    );
+  }
+  set.delete("");
+  return Array.from(set);
 }
 
 function levenshtein(a: string, b: string): number {
@@ -157,32 +182,130 @@ function levenshtein(a: string, b: string): number {
   return dp[b.length];
 }
 
-function wordsMatch(spokenRaw: string, expectedRaw: string): boolean {
-  const spoken = normalizeArabic(spokenRaw, false);
-  if (!spoken) return false;
-  const exp1 = normalizeArabic(expectedRaw, false);
-  const exp2 = normalizeArabic(expectedRaw, true);
-
-  if (spoken === exp1 || spoken === exp2) return true;
-
-  // Убираем начальный артикль/хамзу для мягкого фонетического сравнения у длинных слов
-  const spokenNoHamza = spoken.replace(/ء/g, "");
-  const exp1NoHamza = exp1.replace(/ء/g, "");
-  const exp2NoHamza = exp2.replace(/ء/g, "");
-  if (spokenNoHamza === exp1NoHamza || spokenNoHamza === exp2NoHamza) return true;
-
-  if (exp1.length >= 4 && levenshtein(spokenNoHamza, exp1NoHamza) <= 1) return true;
-  if (exp2.length >= 4 && levenshtein(spokenNoHamza, exp2NoHamza) <= 1) return true;
-
-  return false;
+/** Сходство двух слов от 0 до 1: 1 − расстояние Левенштейна / длина более длинного слова (лучший из вариантов) */
+function wordSimilarity(spokenRaw: string, expectedRaw: string): number {
+  const spokenVariants = arabicVariants(spokenRaw);
+  const expectedVariants = arabicVariants(expectedRaw);
+  let best = 0;
+  for (const s of spokenVariants) {
+    for (const e of expectedVariants) {
+      const maxLen = Math.max(s.length, e.length);
+      if (!maxLen) continue;
+      const sim = 1 - levenshtein(s, e) / maxLen;
+      if (sim > best) best = sim;
+      if (best === 1) return 1;
+    }
+  }
+  return best;
 }
 
-function isInterimPrefixMatch(spokenRaw: string, expectedRaw: string): boolean {
-  const spoken = normalizeArabic(spokenRaw, false).replace(/ء/g, "");
-  if (!spoken) return true;
-  const exp1 = normalizeArabic(expectedRaw, false).replace(/ء/g, "");
-  const exp2 = normalizeArabic(expectedRaw, true).replace(/ء/g, "");
-  return exp1.startsWith(spoken) || exp2.startsWith(spoken);
+function wordsMatch(spokenRaw: string, expectedRaw: string): boolean {
+  return wordSimilarity(spokenRaw, expectedRaw) >= SIMILARITY_THRESHOLD;
+}
+
+interface SpokenToken {
+  text: string;
+  /** Слово подтверждено распознавателем (isFinal) */
+  isFinal: boolean;
+}
+
+type MatchOutcome =
+  | { kind: "completed" }
+  | { kind: "progress"; matched: number; pending: number | null }
+  | { kind: "error"; matched: number; expectedIdx: number; heard: string; skipped: boolean };
+
+/**
+ * Сопоставление распознанного потока с ожидаемыми словами аята.
+ * Ошибка фиксируется только для подтверждённого слова: isFinal или уже распознано следующее слово.
+ * Незавершённое (interim) последнее слово не считается ошибкой — оно помечается как «слушаю...».
+ */
+function evaluateReading(tokens: SpokenToken[], expected: string[]): MatchOutcome {
+  let s = 0;
+  let e = 0;
+  let pending: number | null = null;
+
+  while (s < tokens.length && e < expected.length) {
+    const tok = tokens[s];
+    const confirmed = tok.isFinal || s < tokens.length - 1;
+
+    if (wordsMatch(tok.text, expected[e])) {
+      s++;
+      e++;
+      continue;
+    }
+    // Распознаватель разбил одно слово на два (يَٰٓأَيُّهَا → يا أيها, وَ + слово)
+    if (s + 1 < tokens.length && wordsMatch(tok.text + tokens[s + 1].text, expected[e])) {
+      s += 2;
+      e++;
+      continue;
+    }
+    // Распознаватель слил два слова аята в одно
+    if (e + 1 < expected.length && wordsMatch(tok.text, expected[e] + expected[e + 1])) {
+      s++;
+      e += 2;
+      continue;
+    }
+    // Слово N пропущено: произнесено слово N+1
+    if (e + 1 < expected.length && wordsMatch(tok.text, expected[e + 1])) {
+      if (confirmed) {
+        return { kind: "error", matched: e, expectedIdx: e, heard: tok.text, skipped: true };
+      }
+      pending = e;
+      break;
+    }
+    // Слово ещё произносится (промежуточный результат) — ждём, не ругаем
+    if (!confirmed) {
+      pending = e;
+      break;
+    }
+    return { kind: "error", matched: e, expectedIdx: e, heard: tok.text, skipped: false };
+  }
+
+  if (e >= expected.length) return { kind: "completed" };
+  return { kind: "progress", matched: e, pending };
+}
+
+/** Оценка исхода: любой исход без ошибки лучше исхода с ошибкой */
+function outcomeScore(outcome: MatchOutcome): number {
+  if (outcome.kind === "completed") return 1_000_000;
+  if (outcome.kind === "progress") return 10_000 + outcome.matched;
+  return outcome.matched;
+}
+
+/** Сборка слов распознанного потока; altForLast — номер альтернативы для последнего результата */
+function buildSpokenTokens(
+  event: SpeechRecognitionEventLike,
+  altForLast: number
+): { tokens: SpokenToken[]; transcript: string } {
+  const segments: SpokenToken[] = [];
+  const count = event.results.length;
+
+  for (let i = 0; i < count; i++) {
+    const result = event.results[i];
+    const altIdx = i === count - 1 && altForLast < result.length ? altForLast : 0;
+    const text = (result[altIdx]?.transcript ?? "").trim();
+    if (!text) continue;
+
+    // Chrome на Android повторяет весь накопленный текст в каждом новом результате — не дублируем
+    const prev = segments[segments.length - 1];
+    if (prev) {
+      const prevNorm = normalizeArabic(prev.text);
+      const curNorm = normalizeArabic(text);
+      if (prevNorm && curNorm.startsWith(prevNorm)) {
+        segments[segments.length - 1] = { text, isFinal: Boolean(result.isFinal) };
+        continue;
+      }
+    }
+    segments.push({ text, isFinal: Boolean(result.isFinal) });
+  }
+
+  const tokens: SpokenToken[] = [];
+  for (const seg of segments) {
+    for (const word of seg.text.split(/\s+/)) {
+      if (normalizeArabic(word)) tokens.push({ text: word, isFinal: seg.isFinal });
+    }
+  }
+  return { tokens, transcript: segments.map((seg) => seg.text).join(" ") };
 }
 
 /** Воспроизведение короткого мягкого звукового сигнала ошибки через Web Audio API */
@@ -295,11 +418,19 @@ export default function TajweedLiveTutor({
     return indices;
   }, [words]);
 
+  const expectedWords = useMemo(
+    () => speakableIndices.map((idx) => words[idx]),
+    [speakableIndices, words]
+  );
+
   const [speechSupported, setSpeechSupported] = useState<boolean>(true);
   const [phase, setPhase] = useState<TutorPhase>("idle");
   const [matchedSpeakableCount, setMatchedSpeakableCount] = useState(0);
   const [errorWordIndex, setErrorWordIndex] = useState<number | null>(null);
   const [errorRule, setErrorRule] = useState<TajweedRuleInfo | null>(null);
+  const [errorSkipped, setErrorSkipped] = useState(false);
+  // Порядковый номер слова, которое сейчас произносится (interim) — подсвечивается «слушаю...»
+  const [pendingOrder, setPendingOrder] = useState<number | null>(null);
   const [spokenDebug, setSpokenDebug] = useState<string>("");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [playingSample, setPlayingSample] = useState(false);
@@ -390,6 +521,8 @@ export default function TajweedLiveTutor({
     setMatchedSpeakableCount(0);
     setErrorWordIndex(null);
     setErrorRule(null);
+    setErrorSkipped(false);
+    setPendingOrder(null);
     setSpokenDebug("");
     setStatusMessage(null);
     setRecordedAudioUrl((prev) => {
@@ -425,7 +558,7 @@ export default function TajweedLiveTutor({
 
   // Реакция на ошибку в ту же секунду: стоп распознавание, подсветка красным, звук, вибрация, разбор, озвучка + Айман Сувейд
   const triggerWordError = useCallback(
-    (wordIdx: number, heardWord?: string) => {
+    (wordIdx: number, heardWord: string, skipped: boolean) => {
       if (phaseRef.current === "error") return;
       phaseRef.current = "error";
       setPhase("error");
@@ -438,9 +571,13 @@ export default function TajweedLiveTutor({
       const rule = detectTajweedRule(problemWord);
       setErrorWordIndex(wordIdx);
       setErrorRule(rule);
-      if (heardWord) {
-        setStatusMessage(`Услышано: «${heardWord}»`);
-      }
+      setErrorSkipped(skipped);
+      setPendingOrder(null);
+      setStatusMessage(
+        skipped
+          ? `Пропущено слово — вместо него услышано следующее: «${heardWord}»`
+          : `Вместо этого слова услышано: «${heardWord}»`
+      );
 
       // 3. Короткий мягкий звуковой сигнал и вибрация 250 мс
       playSoftErrorBeep();
@@ -463,7 +600,9 @@ export default function TajweedLiveTutor({
         try {
           window.speechSynthesis.cancel();
           const utterance = new SpeechSynthesisUtterance(
-            `Ошибка. ${rule.title}. ${rule.explanation}`
+            skipped
+              ? `Пропущено слово. ${rule.title}. ${rule.explanation}`
+              : `Ошибка. ${rule.title}. ${rule.explanation}`
           );
           utterance.lang = "ru-RU";
           utterance.rate = 1.0;
@@ -509,6 +648,8 @@ export default function TajweedLiveTutor({
     setMatchedSpeakableCount(0);
     setErrorWordIndex(null);
     setErrorRule(null);
+    setErrorSkipped(false);
+    setPendingOrder(null);
     setSpokenDebug("");
     setStatusMessage(null);
     setPhase("listening");
@@ -523,71 +664,46 @@ export default function TajweedLiveTutor({
 
       recognition.onresult = (event: SpeechRecognitionEventLike) => {
         if (phaseRef.current !== "listening") return;
+        const resultCount = event.results.length;
+        if (!resultCount) return;
 
-        // Собираем полный распознанный поток с начала текущей попытки
-        let fullTranscript = "";
-        let lastResultIsFinal = true;
-        for (let i = 0; i < event.results.length; i++) {
-          const result = event.results[i];
-          const alt = result[0];
-          if (alt?.transcript) {
-            fullTranscript += " " + alt.transcript;
+        // Пробуем альтернативы последнего результата и берём лучший исход (меньше ложных ошибок)
+        const lastResult = event.results[resultCount - 1];
+        const altCount = Math.max(1, Math.min(lastResult?.length ?? 1, 3));
+        let best: MatchOutcome | null = null;
+        let bestTranscript = "";
+
+        for (let alt = 0; alt < altCount; alt++) {
+          const { tokens, transcript } = buildSpokenTokens(event, alt);
+          if (!tokens.length) continue;
+          const outcome = evaluateReading(tokens, expectedWords);
+          if (!best || outcomeScore(outcome) > outcomeScore(best)) {
+            best = outcome;
+            bestTranscript = transcript;
           }
-          if (i === event.results.length - 1) {
-            lastResultIsFinal = Boolean(result.isFinal);
-          }
+          if (outcome.kind === "completed") break;
         }
 
-        const trimmed = fullTranscript.trim();
-        setSpokenDebug(trimmed);
-        if (!trimmed) return;
+        if (!best) return;
+        setSpokenDebug(bestTranscript);
 
-        const spokenTokens = trimmed.split(/\s+/).filter(Boolean);
-        let sIdx = 0;
-        let eIdx = 0;
-
-        while (sIdx < spokenTokens.length && eIdx < speakableIndices.length) {
-          const expectedWordIdx = speakableIndices[eIdx];
-          const expectedWord = words[expectedWordIdx];
-          const spokenWord = spokenTokens[sIdx];
-
-          if (wordsMatch(spokenWord, expectedWord)) {
-            sIdx++;
-            eIdx++;
-          } else {
-            const isLastToken = sIdx === spokenTokens.length - 1;
-            // Если это промежуточный результат и начало слова совпадает — даём договорить слово
-            if (
-              !lastResultIsFinal &&
-              isLastToken &&
-              isInterimPrefixMatch(spokenWord, expectedWord)
-            ) {
-              break;
-            }
-
-            // Проверяем, не пропущено ли текущее слово (следующее слово совпало со сказанным)
-            const nextExpectedIdx =
-              eIdx + 1 < speakableIndices.length ? speakableIndices[eIdx + 1] : null;
-            if (nextExpectedIdx !== null && wordsMatch(spokenWord, words[nextExpectedIdx])) {
-              setMatchedSpeakableCount(eIdx);
-              triggerWordError(expectedWordIdx, `${spokenWord} (пропущено слово)`);
-              return;
-            }
-
-            // Текущее слово не совпало с ожидаемым
-            setMatchedSpeakableCount(eIdx);
-            triggerWordError(expectedWordIdx, spokenWord);
-            return;
-          }
-        }
-
-        setMatchedSpeakableCount(eIdx);
-
-        if (eIdx >= speakableIndices.length) {
+        if (best.kind === "completed") {
+          setMatchedSpeakableCount(expectedWords.length);
+          setPendingOrder(null);
           phaseRef.current = "completed";
           setPhase("completed");
           stopRecognition();
+          return;
         }
+
+        if (best.kind === "error") {
+          setMatchedSpeakableCount(best.matched);
+          triggerWordError(speakableIndices[best.expectedIdx], best.heard, best.skipped);
+          return;
+        }
+
+        setMatchedSpeakableCount(best.matched);
+        setPendingOrder(best.pending);
       };
 
       recognition.onerror = (event: SpeechRecognitionErrorEventLike) => {
@@ -624,6 +740,7 @@ export default function TajweedLiveTutor({
     }
   }, [
     ayahNumber,
+    expectedWords,
     speakableIndices,
     stopRecognition,
     stopSampleAndSpeech,
@@ -635,6 +752,7 @@ export default function TajweedLiveTutor({
   const stopListeningManually = useCallback(() => {
     stopRecognition();
     stopSampleAndSpeech();
+    setPendingOrder(null);
     setPhase("idle");
     phaseRef.current = "idle";
   }, [stopRecognition, stopSampleAndSpeech]);
@@ -758,8 +876,13 @@ export default function TajweedLiveTutor({
           const order = speakableOrderMap.get(idx);
           const isMatched = order !== undefined && order < matchedSpeakableCount;
           const isError = errorWordIndex === idx;
+          const isPending =
+            phase === "listening" && order !== undefined && order === pendingOrder;
           const isCurrent =
-            phase === "listening" && order !== undefined && order === matchedSpeakableCount;
+            phase === "listening" &&
+            !isPending &&
+            order !== undefined &&
+            order === matchedSpeakableCount;
           const rule = highlightTajweed ? detectTajweedRule(word) : null;
 
           let wordStyle = "";
@@ -771,6 +894,10 @@ export default function TajweedLiveTutor({
             wordStyle = isDark
               ? "border-emerald-500/60 bg-emerald-500/20 text-emerald-300"
               : "border-emerald-500 bg-emerald-100 text-emerald-800";
+          } else if (isPending) {
+            wordStyle = isDark
+              ? "animate-pulse border-sky-400/60 bg-sky-500/20 text-sky-200"
+              : "animate-pulse border-sky-400 bg-sky-100 text-sky-800";
           } else if (isCurrent) {
             wordStyle = isDark
               ? "border-emerald-400/50 bg-emerald-500/10 text-white underline decoration-emerald-400/60 underline-offset-8"
@@ -786,6 +913,7 @@ export default function TajweedLiveTutor({
           return (
             <span
               key={`${idx}-${word}`}
+              title={isPending ? "слушаю..." : isError && errorSkipped ? "Пропущено слово" : undefined}
               className={`inline-block rounded-lg border px-1.5 py-0.5 transition-all ${wordStyle}`}
             >
               {word}
@@ -800,6 +928,7 @@ export default function TajweedLiveTutor({
           <span className={isDark ? "text-amber-300" : "text-amber-700"}>● Гунна (نّ / مّ)</span>
           <span className={isDark ? "text-sky-300" : "text-sky-700"}>● Калькаля (قطبجد)</span>
           <span className={isDark ? "text-purple-300" : "text-purple-700"}>● Мадд (тянуть)</span>
+          <span className="text-sky-400">● Слушаю...</span>
           <span className="text-emerald-500">● Верно</span>
           <span className="text-red-500">● Ошибка</span>
         </div>
@@ -910,19 +1039,6 @@ export default function TajweedLiveTutor({
         </div>
       )}
 
-      {/* Распознанный поток в реальном времени */}
-      {phase === "listening" && spokenDebug && (
-        <p
-          dir="rtl"
-          lang="ar"
-          className={`mt-2 truncate rounded-lg px-2.5 py-1 text-right font-arabic text-sm ${
-            isDark ? "bg-slate-900/70 text-slate-400" : "bg-white/80 text-stone-500"
-          }`}
-        >
-          {spokenDebug}
-        </p>
-      )}
-
       {statusMessage && phase !== "error" && (
         <p className={`mt-2 text-xs ${isDark ? "text-amber-300" : "text-amber-700"}`}>
           {statusMessage}
@@ -941,6 +1057,11 @@ export default function TajweedLiveTutor({
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-center gap-2">
               <AlertCircle className="h-4 w-4 shrink-0 text-red-500" />
+              {errorSkipped && (
+                <span className="rounded-md bg-red-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                  Пропущено слово
+                </span>
+              )}
               <span className="text-xs font-bold text-red-400">{errorRule.title}</span>
             </div>
             <span dir="rtl" lang="ar" className="font-arabic text-lg text-red-300">
@@ -1005,6 +1126,16 @@ export default function TajweedLiveTutor({
             Ещё раз
           </button>
         </div>
+      )}
+
+      {/* Отладочная строка: как микрофон услышал произношение */}
+      {spokenDebug && (
+        <p className={`mt-3 break-words text-[11px] ${isDark ? "text-slate-500" : "text-stone-400"}`}>
+          Услышано:{" "}
+          <span dir="rtl" lang="ar" className="font-arabic text-xs">
+            {spokenDebug}
+          </span>
+        </p>
       )}
     </div>
   );
