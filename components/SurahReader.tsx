@@ -9,6 +9,7 @@ import {
   ChevronRight,
   ListMusic,
   Loader2,
+  Mic,
   Pause,
   Play,
   RefreshCw,
@@ -26,6 +27,7 @@ import {
 } from "@/src/data/surahs-ru";
 import { useSettings, type FontSizeType } from "@/src/context/SettingsContext";
 import ScrollRevealTranslation from "@/components/ScrollRevealTranslation";
+import TajweedLiveTutor from "@/src/components/TajweedLiveTutor";
 
 interface MergedAyah {
   number: number;
@@ -189,6 +191,7 @@ export default function SurahReaderPage() {
   // Состояние выбора переводчика Корана
   const [translator, setTranslator] = useState<TranslatorMode>("kuliev");
   const [extraTranslations, setExtraTranslations] = useState<ExtraTranslations | null>(null);
+  const [tutorAyah, setTutorAyah] = useState<number | null>(null);
 
   useEffect(() => {
     try {
@@ -659,6 +662,7 @@ export default function SurahReaderPage() {
 
     stopAudio();
     setActiveAyah(null);
+    setTutorAyah(null);
     setPlayAll(false);
     setLoading(true);
     setError(null);
@@ -868,9 +872,8 @@ export default function SurahReaderPage() {
 
   return (
     <main
-      className={`space-y-4 px-4 pt-4 ${activeAyah !== null ? "pb-36" : ""} ${
-        isDark ? "text-slate-100" : "text-stone-900"
-      }`}
+      className={`space-y-4 px-4 pt-4 ${activeAyah !== null ? "pb-36" : ""} ${isDark ? "text-slate-100" : "text-stone-900"
+        }`}
     >
       {/* Единый глобальный управляемый HTMLAudioElement для стабильной работы звука в iOS Safari и PWA */}
       <audio
@@ -891,27 +894,24 @@ export default function SurahReaderPage() {
       {audioToast && (
         <div
           role="alert"
-          className={`fixed left-1/2 z-50 -translate-x-1/2 rounded-2xl border border-red-500/40 bg-slate-900/95 px-4 py-2.5 text-xs font-medium text-red-300 shadow-xl backdrop-blur-md ${
-            activeAyah !== null ? "bottom-44" : "bottom-20"
-          }`}
+          className={`fixed left-1/2 z-50 -translate-x-1/2 rounded-2xl border border-red-500/40 bg-slate-900/95 px-4 py-2.5 text-xs font-medium text-red-300 shadow-xl backdrop-blur-md ${activeAyah !== null ? "bottom-44" : "bottom-20"
+            }`}
         >
           {audioToast}
         </div>
       )}
 
       {/* Верхняя панель управления */}
-      <div className={`sticky top-[env(safe-area-inset-top)] z-30 -mx-4 border-b px-4 py-3 backdrop-blur-lg ${
-        isDark ? "border-emerald-900/40 bg-slate-950/95" : "border-stone-200 bg-white/95 shadow-sm"
-      }`}>
+      <div className={`sticky top-[env(safe-area-inset-top)] z-30 -mx-4 border-b px-4 py-3 backdrop-blur-lg ${isDark ? "border-emerald-900/40 bg-slate-950/95" : "border-stone-200 bg-white/95 shadow-sm"
+        }`}>
         <div className="flex items-center justify-between gap-2">
           <Link
             href="/quran"
             prefetch={false}
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition active:scale-95 ${
-              isDark
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition active:scale-95 ${isDark
                 ? "border-white/10 bg-slate-900/90 text-slate-200 hover:border-emerald-500/40 hover:text-emerald-300"
                 : "border-stone-300 bg-stone-100 text-stone-700 hover:border-emerald-500/40 hover:text-emerald-800"
-            }`}
+              }`}
           >
             <ArrowLeft className="h-4 w-4 text-emerald-500" />
             Назад к списку
@@ -930,11 +930,10 @@ export default function SurahReaderPage() {
                   key={f.key}
                   type="button"
                   onClick={() => updateSetting("fontSize", f.key)}
-                  className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                    active
+                  className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${active
                       ? "bg-emerald-500 text-slate-950 shadow"
                       : isDark ? "text-slate-400 hover:text-slate-200" : "text-stone-600 hover:text-stone-900"
-                  }`}
+                    }`}
                 >
                   {f.label}
                 </button>
@@ -948,13 +947,12 @@ export default function SurahReaderPage() {
           type="button"
           onClick={togglePlayAll}
           disabled={!surah || loading}
-          className={`mt-2.5 flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition active:scale-[0.99] disabled:opacity-40 ${
-            playAll && (isPlaying || audioLoading)
+          className={`mt-2.5 flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition active:scale-[0.99] disabled:opacity-40 ${playAll && (isPlaying || audioLoading)
               ? "bg-emerald-500 text-slate-950 shadow-lg shadow-emerald-500/20"
               : isDark
                 ? "border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
                 : "border border-emerald-500/40 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
-          }`}
+            }`}
         >
           {playAll && audioLoading ? (
             <>
@@ -989,13 +987,12 @@ export default function SurahReaderPage() {
                   key={r.id}
                   type="button"
                   onClick={() => handleReciterChange(r.id)}
-                  className={`flex-1 truncate rounded-lg px-2 py-1 text-[11px] font-medium transition ${
-                    active
+                  className={`flex-1 truncate rounded-lg px-2 py-1 text-[11px] font-medium transition ${active
                       ? "bg-emerald-500 text-slate-950 shadow"
                       : isDark
                         ? "text-slate-400 hover:text-slate-200"
                         : "text-stone-600 hover:text-stone-900"
-                  }`}
+                    }`}
                 >
                   {r.label}
                 </button>
@@ -1008,13 +1005,12 @@ export default function SurahReaderPage() {
             type="button"
             onClick={cyclePlaybackRate}
             aria-label={`Скорость воспроизведения: ${playbackRate}x`}
-            className={`inline-flex items-center justify-center rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold tabular-nums transition active:scale-95 ${
-              playbackRate !== 1
+            className={`inline-flex items-center justify-center rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold tabular-nums transition active:scale-95 ${playbackRate !== 1
                 ? "border-emerald-500 bg-emerald-500/20 text-emerald-400"
                 : isDark
                   ? "border-white/10 bg-slate-900 text-slate-300 hover:border-emerald-500/40"
                   : "border-stone-300 bg-stone-100 text-stone-700 hover:border-emerald-500/40"
-            }`}
+              }`}
           >
             {playbackRate}x
           </button>
@@ -1024,13 +1020,12 @@ export default function SurahReaderPage() {
             type="button"
             onClick={cycleRepeatMode}
             aria-label="Режим повтора"
-            className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition active:scale-95 ${
-              repeatMode !== "off"
+            className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition active:scale-95 ${repeatMode !== "off"
                 ? "border-emerald-500 bg-emerald-500/20 text-emerald-400"
                 : isDark
                   ? "border-white/10 bg-slate-900 text-slate-300 hover:border-emerald-500/40"
                   : "border-stone-300 bg-stone-100 text-stone-700 hover:border-emerald-500/40"
-            }`}
+              }`}
           >
             {repeatMode === "ayah" ? (
               <Repeat1 className="h-3.5 w-3.5" />
@@ -1047,9 +1042,8 @@ export default function SurahReaderPage() {
         <div
           role="group"
           aria-label="Выбор перевода"
-          className={`mt-2 flex items-center gap-1 overflow-x-auto rounded-xl p-0.5 ${
-            isDark ? "bg-slate-900" : "bg-stone-200"
-          }`}
+          className={`mt-2 flex items-center gap-1 overflow-x-auto rounded-xl p-0.5 ${isDark ? "bg-slate-900" : "bg-stone-200"
+            }`}
         >
           {TRANSLATOR_OPTIONS.map((opt) => {
             const active = translator === opt.id;
@@ -1058,13 +1052,12 @@ export default function SurahReaderPage() {
                 key={opt.id}
                 type="button"
                 onClick={() => handleTranslatorChange(opt.id)}
-                className={`flex-1 shrink-0 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-medium transition ${
-                  active
+                className={`flex-1 shrink-0 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-medium transition ${active
                     ? "bg-emerald-500 text-slate-950 shadow"
                     : isDark
                       ? "text-slate-400 hover:text-slate-200"
                       : "text-stone-600 hover:text-stone-900"
-                }`}
+                  }`}
               >
                 {opt.label}
               </button>
@@ -1143,58 +1136,77 @@ export default function SurahReaderPage() {
               return (
                 <li key={ayah.numberInSurah} id={`ayah-${ayah.numberInSurah}`}>
                   <article
-                    className={`rounded-3xl border p-5 transition ${
-                      isCurrent
+                    className={`rounded-3xl border p-5 transition ${isCurrent
                         ? isDark
                           ? "border-emerald-500 bg-emerald-950/35 shadow-[0_0_25px_-8px] shadow-emerald-500/50"
                           : "border-emerald-500 bg-emerald-50/80 shadow-sm"
                         : isDark
                           ? "border-white/5 bg-slate-900/80 hover:border-emerald-500/30"
                           : "border-stone-200 bg-white hover:border-emerald-500/30 shadow-sm"
-                    }`}
+                      }`}
                   >
                     {/* Верхняя строка карточки: номер аята + кнопка Play/Pause */}
                     <div className="mb-4 flex items-center justify-between gap-2">
                       <span
-                        className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold tabular-nums ${
-                          isCurrent
+                        className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold tabular-nums ${isCurrent
                             ? "bg-emerald-500 text-slate-950"
                             : isDark
                               ? "border border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
                               : "border border-emerald-500/30 bg-emerald-50 text-emerald-700"
-                        }`}
+                          }`}
                       >
                         {surah.number}:{ayah.numberInSurah}
                         {isCurrentPlaying && <Volume2 className="h-3.5 w-3.5 animate-pulse" />}
                       </span>
 
-                      <button
-                        type="button"
-                        onClick={() => playAyah(ayah.numberInSurah)}
-                        aria-label={
-                          isCurrentPlaying
-                            ? `Пауза аята ${ayah.numberInSurah}`
-                            : isCurrentLoading
-                              ? `Загрузка аята ${ayah.numberInSurah}`
-                              : `Слушать аят ${ayah.numberInSurah}`
-                        }
-                        className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition active:scale-95 ${
-                          isCurrentPlaying
-                            ? "bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/25"
-                            : isDark
-                              ? "border border-emerald-500/30 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
-                              : "border border-emerald-500/30 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                        }`}
-                      >
-                        {isCurrentLoading ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : isCurrentPlaying ? (
-                          <Pause className="h-4 w-4 fill-current" />
-                        ) : (
-                          <Play className="h-4 w-4 fill-current" />
-                        )}
-                        {isCurrentPlaying ? "Пауза" : "Слушать"}
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setTutorAyah((prev) =>
+                              prev === ayah.numberInSurah ? null : ayah.numberInSurah
+                            )
+                          }
+                          aria-label={`Проверить чтение аята ${ayah.numberInSurah}`}
+                          className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition active:scale-95 ${
+                            tutorAyah === ayah.numberInSurah
+                              ? "border-emerald-500 bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20"
+                              : isDark
+                                ? "border-white/10 bg-slate-800/80 text-slate-200 hover:border-emerald-500/40 hover:text-emerald-300"
+                                : "border-stone-200 bg-stone-50 text-stone-700 hover:border-emerald-500/40 hover:text-emerald-700"
+                          }`}
+                        >
+                          <Mic className="h-3.5 w-3.5" />
+                          Проверить
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => playAyah(ayah.numberInSurah)}
+                          aria-label={
+                            isCurrentPlaying
+                              ? `Пауза аята ${ayah.numberInSurah}`
+                              : isCurrentLoading
+                                ? `Загрузка аята ${ayah.numberInSurah}`
+                                : `Слушать аят ${ayah.numberInSurah}`
+                          }
+                          className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition active:scale-95 ${isCurrentPlaying
+                              ? "bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/25"
+                              : isDark
+                                ? "border border-emerald-500/30 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+                                : "border border-emerald-500/30 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                            }`}
+                        >
+                          {isCurrentLoading ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : isCurrentPlaying ? (
+                            <Pause className="h-4 w-4 fill-current" />
+                          ) : (
+                            <Play className="h-4 w-4 fill-current" />
+                          )}
+                          {isCurrentPlaying ? "Пауза" : "Слушать"}
+                        </button>
+                      </div>
                     </div>
 
                     {/* Арабский текст аята справа налево шрифтом Amiri */}
@@ -1223,9 +1235,8 @@ export default function SurahReaderPage() {
                         return (
                           <ScrollRevealTranslation>
                             <div
-                              className={`mt-4 space-y-3 border-t pt-3.5 ${
-                                isDark ? "border-white/5" : "border-stone-200"
-                              }`}
+                              className={`mt-4 space-y-3 border-t pt-3.5 ${isDark ? "border-white/5" : "border-stone-200"
+                                }`}
                             >
                               {items.map((item) => (
                                 <div key={item.author}>
@@ -1233,9 +1244,8 @@ export default function SurahReaderPage() {
                                     {item.author}
                                   </span>
                                   <p
-                                    className={`text-[15px] leading-relaxed ${
-                                      isDark ? "text-slate-300" : "text-stone-700"
-                                    }`}
+                                    className={`text-[15px] leading-relaxed ${isDark ? "text-slate-300" : "text-stone-700"
+                                      }`}
                                   >
                                     {item.text}
                                   </p>
@@ -1257,17 +1267,27 @@ export default function SurahReaderPage() {
                       return (
                         <ScrollRevealTranslation>
                           <p
-                            className={`mt-4 border-t pt-3.5 text-[15px] leading-relaxed ${
-                              isDark
+                            className={`mt-4 border-t pt-3.5 text-[15px] leading-relaxed ${isDark
                                 ? "border-white/5 text-slate-300"
                                 : "border-stone-200 text-stone-700"
-                            }`}
+                              }`}
                           >
                             {selectedText}
                           </p>
                         </ScrollRevealTranslation>
                       );
                     })()}
+
+                    {/* Тренажёр таджвида прямо под выбранным аятом */}
+                    {tutorAyah === ayah.numberInSurah && (
+                      <TajweedLiveTutor
+                        surahNumber={surah.number}
+                        ayahNumber={ayah.numberInSurah}
+                        arabicText={ayah.arabic}
+                        isDark={isDark}
+                        onClose={() => setTutorAyah(null)}
+                      />
+                    )}
                   </article>
                 </li>
               );
@@ -1312,11 +1332,10 @@ export default function SurahReaderPage() {
       {/* Нижняя компактная панель плеера со шкалой прогресса и управлением */}
       {surah && activeAyah !== null && (
         <div
-          className={`fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] left-1/2 z-40 w-[calc(100%-1.5rem)] max-w-lg -translate-x-1/2 rounded-2xl border px-3.5 py-2.5 shadow-2xl backdrop-blur-xl transition-all ${
-            isDark
+          className={`fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] left-1/2 z-40 w-[calc(100%-1.5rem)] max-w-lg -translate-x-1/2 rounded-2xl border px-3.5 py-2.5 shadow-2xl backdrop-blur-xl transition-all ${isDark
               ? "border-emerald-500/30 bg-slate-950/95 text-slate-100"
               : "border-stone-200 bg-white/95 text-stone-900 shadow-stone-900/10"
-          }`}
+            }`}
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2.5">
@@ -1349,13 +1368,12 @@ export default function SurahReaderPage() {
               <button
                 type="button"
                 onClick={cyclePlaybackRate}
-                className={`rounded-lg border px-2 py-1 text-[11px] font-semibold tabular-nums transition active:scale-95 ${
-                  playbackRate !== 1
+                className={`rounded-lg border px-2 py-1 text-[11px] font-semibold tabular-nums transition active:scale-95 ${playbackRate !== 1
                     ? "border-emerald-500 bg-emerald-500/20 text-emerald-400"
                     : isDark
                       ? "border-white/10 bg-slate-900 text-slate-300"
                       : "border-stone-200 bg-stone-100 text-stone-700"
-                }`}
+                  }`}
               >
                 {playbackRate}x
               </button>
@@ -1364,13 +1382,12 @@ export default function SurahReaderPage() {
                 type="button"
                 onClick={cycleRepeatMode}
                 aria-label="Режим повтора"
-                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition active:scale-95 ${
-                  repeatMode !== "off"
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition active:scale-95 ${repeatMode !== "off"
                     ? "border-emerald-500 bg-emerald-500/20 text-emerald-400"
                     : isDark
                       ? "border-white/10 bg-slate-900 text-slate-300"
                       : "border-stone-200 bg-stone-100 text-stone-700"
-                }`}
+                  }`}
               >
                 {repeatMode === "ayah" ? (
                   <Repeat1 className="h-3.5 w-3.5" />

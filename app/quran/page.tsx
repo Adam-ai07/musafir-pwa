@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { BookOpen, ChevronRight, RefreshCw, Search, Sparkles, X } from "lucide-react";
+import { BookOpen, ChevronRight, Mic, RefreshCw, Search, Sparkles, X } from "lucide-react";
 import {
   formatAyahCount,
   formatRevelationType,
@@ -13,6 +13,7 @@ import {
   type SurahMeta,
 } from "@/src/data/surahs-ru";
 import { useSettings } from "@/src/context/SettingsContext";
+import TajweedLiveTutor from "@/src/components/TajweedLiveTutor";
 
 const BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH || "";
 const LOCAL_SURAH_LIST_URL = `${BASE_PATH}/data/surahs.json`;
@@ -56,6 +57,75 @@ export default function QuranPage() {
   const [errorDetails, setErrorDetails] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [lastRead, setLastRead] = useState<LastReadSurah | null>(null);
+
+  // Состояние режима тренировки таджвида
+  const [trainerOpen, setTrainerOpen] = useState(false);
+  const [trainerSurah, setTrainerSurah] = useState(1);
+  const [trainerAyah, setTrainerAyah] = useState(1);
+  const [trainerAyahs, setTrainerAyahs] = useState<
+    Array<{ numberInSurah: number; arabic: string; translation: string }>
+  >([]);
+  const [trainerLoading, setTrainerLoading] = useState(false);
+
+  useEffect(() => {
+    if (!trainerOpen) return;
+    let cancelled = false;
+    setTrainerLoading(true);
+
+    const loadTrainerSurah = async () => {
+      try {
+        const res = await fetch(`${BASE_PATH}/data/surahs/${trainerSurah}.json`);
+        if (res.ok) {
+          const json = (await res.json()) as {
+            ayahs?: Array<{ numberInSurah: number; arabic: string; translation: string }>;
+          };
+          if (!cancelled && Array.isArray(json?.ayahs)) {
+            setTrainerAyahs(json.ayahs);
+            setTrainerAyah((prev) =>
+              prev >= 1 && prev <= json.ayahs!.length ? prev : 1
+            );
+            setTrainerLoading(false);
+            return;
+          }
+        }
+      } catch {
+        /* fallback */
+      }
+
+      try {
+        const apiRes = await fetch(
+          `https://api.alquran.cloud/v1/surah/${trainerSurah}/editions/quran-uthmani,ru.kuliev`
+        );
+        if (apiRes.ok) {
+          const apiJson = await apiRes.json();
+          const ar = apiJson?.data?.[0]?.ayahs as
+            | Array<{ numberInSurah: number; text: string }>
+            | undefined;
+          const ru = apiJson?.data?.[1]?.ayahs as
+            | Array<{ numberInSurah: number; text: string }>
+            | undefined;
+          if (!cancelled && Array.isArray(ar)) {
+            const mapped = ar.map((a, i) => ({
+              numberInSurah: a.numberInSurah,
+              arabic: a.text,
+              translation: ru?.[i]?.text ?? "",
+            }));
+            setTrainerAyahs(mapped);
+            setTrainerAyah((prev) => (prev >= 1 && prev <= mapped.length ? prev : 1));
+          }
+        }
+      } catch {
+        /* ignore */
+      } finally {
+        if (!cancelled) setTrainerLoading(false);
+      }
+    };
+
+    void loadTrainerSurah();
+    return () => {
+      cancelled = true;
+    };
+  }, [trainerOpen, trainerSurah]);
 
   useEffect(() => {
     setLastRead(parseLastRead(localStorage.getItem(LAST_READ_SURAH_KEY)));
@@ -154,6 +224,143 @@ export default function QuranPage() {
       <header className="flex items-center justify-center">
         <h1 className={`text-3xl font-bold ${isDark ? "text-white" : "text-stone-900"}`}>Коран</h1>
       </header>
+
+      {/* Баннер «Тренажёр таджвида — проверка чтения вслух» */}
+      <div
+        className={`overflow-hidden rounded-2xl border transition ${
+          isDark
+            ? "border-emerald-500/35 bg-gradient-to-r from-emerald-950/80 via-slate-900 to-slate-900/95"
+            : "border-emerald-500/35 bg-white shadow-sm"
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => setTrainerOpen((v) => !v)}
+          className="flex w-full items-center justify-between gap-3 p-4 text-left transition active:scale-[0.99]"
+        >
+          <div className="flex items-center gap-3.5">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20">
+              <Mic className="h-5 w-5" />
+            </span>
+            <div>
+              <p className={`text-sm font-bold ${isDark ? "text-white" : "text-stone-900"}`}>
+                Тренажёр таджвида — проверка чтения вслух
+              </p>
+              <p className={`mt-0.5 text-xs ${isDark ? "text-slate-400" : "text-stone-500"}`}>
+                Мгновенная проверка слов, подсветка правил и разбор ошибок
+              </p>
+            </div>
+          </div>
+          <ChevronRight
+            className={`h-5 w-5 shrink-0 transition-transform ${
+              trainerOpen ? "rotate-90 text-emerald-500" : isDark ? "text-slate-400" : "text-stone-400"
+            }`}
+          />
+        </button>
+
+        {trainerOpen && (
+          <div
+            className={`border-t p-4 ${
+              isDark ? "border-white/10 bg-slate-950/60" : "border-stone-200 bg-stone-50/70"
+            }`}
+          >
+            {/* Выбор суры и аята */}
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <label className="block">
+                <span
+                  className={`mb-1 block text-[11px] font-medium ${
+                    isDark ? "text-slate-400" : "text-stone-600"
+                  }`}
+                >
+                  Сура
+                </span>
+                <select
+                  value={trainerSurah}
+                  onChange={(e) => {
+                    setTrainerSurah(Number(e.target.value));
+                    setTrainerAyah(1);
+                  }}
+                  className={`w-full rounded-xl border px-3 py-2 text-xs font-medium outline-none focus:border-emerald-500 ${
+                    isDark
+                      ? "border-white/10 bg-slate-900 text-white"
+                      : "border-stone-300 bg-white text-stone-900"
+                  }`}
+                >
+                  {(surahs.length > 0
+                    ? surahs
+                    : Array.from({ length: 114 }, (_, idx) => ({
+                        number: idx + 1,
+                        englishName: "",
+                        numberOfAyahs: 7,
+                      }))
+                  ).map((s) => (
+                    <option key={s.number} value={s.number}>
+                      {s.number}. {getSurahRuName(s.number, s.englishName)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block">
+                <span
+                  className={`mb-1 block text-[11px] font-medium ${
+                    isDark ? "text-slate-400" : "text-stone-600"
+                  }`}
+                >
+                  Аят
+                </span>
+                <select
+                  value={trainerAyah}
+                  onChange={(e) => setTrainerAyah(Number(e.target.value))}
+                  disabled={trainerLoading || trainerAyahs.length === 0}
+                  className={`w-full rounded-xl border px-3 py-2 text-xs font-medium outline-none focus:border-emerald-500 disabled:opacity-50 ${
+                    isDark
+                      ? "border-white/10 bg-slate-900 text-white"
+                      : "border-stone-300 bg-white text-stone-900"
+                  }`}
+                >
+                  {trainerAyahs.map((a) => (
+                    <option key={a.numberInSurah} value={a.numberInSurah}>
+                      Аят {a.numberInSurah}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            {trainerLoading ? (
+              <div className="mt-4 h-36 animate-pulse rounded-2xl bg-emerald-500/10" />
+            ) : (
+              (() => {
+                const selectedItem =
+                  trainerAyahs.find((a) => a.numberInSurah === trainerAyah) ?? trainerAyahs[0];
+                if (!selectedItem) return null;
+                return (
+                  <div className="mt-2">
+                    {selectedItem.translation && (
+                      <p
+                        className={`mt-2 text-xs leading-relaxed ${
+                          isDark ? "text-slate-400" : "text-stone-600"
+                        }`}
+                      >
+                        {selectedItem.translation}
+                      </p>
+                    )}
+                    <TajweedLiveTutor
+                      surahNumber={trainerSurah}
+                      ayahNumber={selectedItem.numberInSurah}
+                      arabicText={selectedItem.arabic}
+                      isDark={isDark}
+                      highlightTajweed={true}
+                      onClose={() => setTrainerOpen(false)}
+                    />
+                  </div>
+                );
+              })()
+            )}
+          </div>
+        )}
+      </div>
 
       {/* Карточка «Продолжить чтение» */}
       {lastRead && (
